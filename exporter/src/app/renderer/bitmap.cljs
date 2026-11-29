@@ -11,13 +11,23 @@
    [app.common.logging :as l]
    [app.common.uri :as u]
    [app.config :as cf]
+   [app.renderer.geometry :as geo]
    [app.util.mime :as mime]
    [app.util.shell :as sh]
    [cuerdas.core :as str]
    [promesa.core :as p]))
 
+(defn export-query
+  [{:keys [file-id page-id share-id objects skip-children is-wasm scale capture-geometry geometry-board-id]}]
+  (cond-> {:file-id file-id :page-id page-id :share-id share-id
+           :object-id (if capture-geometry (:id (first objects)) (mapv :id objects))
+           :route "objects" :skip-children skip-children
+           :wasm (when is-wasm "true") :scale scale}
+    capture-geometry (assoc :capture-geometry capture-geometry :geometry-board-id geometry-board-id)))
+
 (defn render
-  [{:keys [file-id page-id share-id token scale type objects skip-children is-wasm] :as params} on-object]
+  [{:keys [file-id page-id token scale type objects is-wasm
+           capture-geometry geometry-board-id] :as params} on-object]
   (letfn [(prepare-options [uri]
             #js {:screen #js {:width bw/default-viewport-width
                               :height bw/default-viewport-height}
@@ -32,14 +42,21 @@
             (p/let [path (sh/tempfile :prefix "penpot.tmp.bitmap." :suffix (mime/get-extension type))
                     node (bw/select page (str/concat "#screenshot-" id))]
               (bw/wait-for node)
-              (case type
-                :png  (bw/screenshot node {:omit-background? true :type type :path path})
-                :jpeg (bw/screenshot node {:omit-background? false :type type :path path})
-                :webp (p/let [png-path (sh/tempfile :prefix "penpot.tmp.bitmap." :suffix ".png")]
-                        ;; playwright only supports jpg and png, we need to convert it afterwards
-                        (bw/screenshot node {:omit-background? true :type :png :path png-path})
-                        (sh/run-cmd! (str "convert " png-path " -quality 100 WEBP:" path))))
-              (on-object (assoc object :path path))))
+              (let [screenshot (fn []
+                                 (case type
+                                   :png (bw/screenshot node {:omit-background? true :type type :path path})
+                                   :jpeg (bw/screenshot node {:omit-background? false :type type :path path})
+                                   :webp (p/let [png-path (sh/tempfile :prefix "penpot.tmp.bitmap." :suffix ".png")]
+                                           (bw/screenshot node {:omit-background? true :type :png :path png-path})
+                                           (sh/run-cmd! (str "convert " png-path " -quality 100 WEBP:" path)))))]
+                (p/let [capture (if capture-geometry
+                                  (geo/capture! node type scale
+                                                {:file-id (str file-id) :page-id (str page-id)
+                                                 :object-id (str id) :board-id (str geometry-board-id)}
+                                                screenshot)
+                                  (p/do (screenshot) nil))]
+                  (on-object (cond-> (assoc object :path path)
+                               capture (assoc :geometry-capture capture)))))))
 
           (render [uri page]
             (l/info :uri uri)
@@ -54,14 +71,7 @@
               (p/run (partial render-object page) objects)
               nil))]
 
-    (p/let [params {:file-id file-id
-                    :page-id page-id
-                    :share-id share-id
-                    :object-id (mapv :id objects)
-                    :route "objects"
-                    :skip-children skip-children
-                    :wasm (when is-wasm "true")
-                    :scale scale}
+    (p/let [params (export-query params)
             uri    (-> (cf/get-internal-uri)
                        (u/ensure-path-slash)
                        (u/join "render.html")

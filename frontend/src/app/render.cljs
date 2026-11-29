@@ -62,10 +62,14 @@
 (def ^:private ref:objects
   (l/derived :objects st/state))
 
+(def ^:private ref:geometry-capture
+  (l/derived :geometry-capture st/state))
+
 (mf/defc object-svg
   {::mf/wrap-props false}
   [{:keys [object-id embed skip-children wasm scale]}]
-  (let [objects (mf/deref ref:objects)]
+  (let [objects          (mf/deref ref:objects)
+        geometry-capture (mf/deref ref:geometry-capture)]
 
     ;; Set the globa CSS to assign the page size, needed for PDF
     ;; exportation process.
@@ -84,6 +88,7 @@
           :object-id object-id
           :embed embed
           :scale scale
+          :geometry-capture geometry-capture
           :skip-children skip-children}]
 
         [:& (mf/provider ctx/is-render?) {:value true}
@@ -91,6 +96,8 @@
           {:objects objects
            :object-id object-id
            :embed embed
+           :scale scale
+           :geometry-capture geometry-capture
            :skip-children skip-children}]]))))
 
 (mf/defc objects-svg
@@ -126,26 +133,25 @@
                :skip-children skip-children}]]))))))
 
 (defn- fetch-objects-bundle
-  [& {:keys [file-id page-id share-id object-id] :as options}]
+  [& {:keys [file-id page-id share-id object-id capture-geometry geometry-board-id]}]
   (ptk/reify ::fetch-objects-bundle
     ptk/WatchEvent
     (watch [_ state _]
       (let [features (get state :features)]
         (->> (rx/zip
               (repo/cmd! :get-font-variants {:file-id file-id :share-id share-id})
-              (repo/cmd! :get-page {:file-id file-id
-                                    :page-id page-id
-                                    :share-id share-id
-                                    :object-id object-id
-                                    :features features}))
+              (repo/cmd! :get-page
+                         (cond-> {:file-id file-id :page-id page-id :share-id share-id
+                                  :object-id object-id :features features}
+                           capture-geometry (assoc :capture-geometry capture-geometry
+                                                   :geometry-board-id geometry-board-id))))
              (rx/tap (fn [[fonts]]
-                       (when (seq fonts)
-                         (st/emit! (df/fonts-fetched fonts)))))
+                       (when (seq fonts) (st/emit! (df/fonts-fetched fonts)))))
              (rx/observe-on :async)
-             (rx/map (comp :objects second))
-             (rx/map (fn [objects]
-                       (let [objects (render/adapt-objects-for-shape objects object-id)]
-                         #(assoc % :objects objects)))))))))
+             (rx/map second)
+             (rx/map (fn [page]
+                       (let [bundle (render/prepare-render-page page object-id capture-geometry)]
+                         #(merge % bundle)))))))))
 
 (def ^:private schema:render-objects
   [:map {:title "render-objets"}
@@ -154,6 +160,9 @@
    [:share-id {:optional true} ::sm/uuid]
    [:embed {:optional true} :boolean]
    [:skip-children {:optional true} :boolean]
+   [:capture-geometry {:optional true} ::sm/int]
+   [:geometry-board-id {:optional true} ::sm/uuid]
+   [:scale {:optional true} ::sm/number]
    [:object-id
     [:or [::sm/set ::sm/uuid] ::sm/uuid]]])
 
@@ -168,9 +177,12 @@
 (defn- render-objects
   [params]
   (try
-    (let [{:keys [file-id page-id embed share-id object-id skip-children wasm scale] :as params}
+    (let [{:keys [file-id page-id embed share-id object-id skip-children wasm scale
+                  capture-geometry geometry-board-id] :as params}
           (coerce-render-objects-params params)]
-      (st/emit! (fetch-objects-bundle :file-id file-id :page-id page-id :share-id share-id :object-id object-id))
+      (st/emit! (fetch-objects-bundle :file-id file-id :page-id page-id :share-id share-id
+                                      :object-id object-id :capture-geometry capture-geometry
+                                      :geometry-board-id geometry-board-id))
       (if (uuid? object-id)
         (mf/html
          [:& object-svg
@@ -181,7 +193,9 @@
            :embed embed
            :skip-children skip-children
            :wasm wasm
-           :scale scale}])
+           :scale scale
+           :capture-geometry capture-geometry
+           :geometry-board-id geometry-board-id}])
 
         (mf/html
          [:& objects-svg
@@ -308,7 +322,6 @@
   (let [el (dom/get-element "app")]
     (mf/create-root el)))
 
-
 (defn- parse-params
   [loc]
   (let [href (unchecked-get loc "href")]
@@ -334,6 +347,3 @@
 (defn ^:dev/after-load after-load
   []
   (reinit))
-
-
-

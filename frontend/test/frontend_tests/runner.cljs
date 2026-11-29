@@ -24,6 +24,7 @@
    [frontend-tests.data.workspace-thumbnails-test]
    [frontend-tests.design-studio-session-recovery-test]
    [frontend-tests.errors-test]
+   [frontend-tests.geometry-capture-test]
    [frontend-tests.helpers-shapes-test]
    [frontend-tests.inspect-code-boundary-test]
    [frontend-tests.logic.comp-remove-swap-slots-test]
@@ -109,6 +110,7 @@
    'frontend-tests.data.workspace-text-defaults-test
    'frontend-tests.data.workspace-texts-test
    'frontend-tests.data.workspace-thumbnails-test
+   'frontend-tests.geometry-capture-test
    'frontend-tests.helpers-shapes-test
    'frontend-tests.inspect-code-boundary-test
    'frontend-tests.logic.comp-remove-swap-slots-test

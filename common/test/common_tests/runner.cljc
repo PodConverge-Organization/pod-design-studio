@@ -16,6 +16,7 @@
    [common-tests.buffer-test]
    [common-tests.colors-test]
    [common-tests.data-test]
+   [common-tests.export-geometry-test]
    [common-tests.files-builder-test]
    [common-tests.files-changes-test]
    [common-tests.files-migrations-test]
@@ -91,6 +92,7 @@
    'common-tests.buffer-test
    'common-tests.colors-test
    'common-tests.data-test
+   'common-tests.export-geometry-test
    'common-tests.files-changes-test
    'common-tests.files-builder-test
    'common-tests.files-migrations-test

@@ -38,6 +38,8 @@
 (s/def ::type ::us/keyword)
 (s/def ::wait ::us/boolean)
 (s/def ::is-wasm ::us/boolean)
+(s/def ::capture-geometry ::us/integer)
+(s/def ::geometry-board-id ::us/uuid)
 
 (s/def ::export
   (s/keys :req-un [::page-id ::file-id ::object-id ::type ::suffix ::scale ::name]
@@ -48,10 +50,24 @@
 
 (s/def ::params
   (s/keys :req-un [::exports ::profile-id]
-          :opt-un [::wait ::name ::skip-children ::force-multiple ::is-wasm]))
+          :opt-un [::wait ::name ::skip-children ::force-multiple ::is-wasm
+                   ::capture-geometry ::geometry-board-id]))
+
+(defn- validate-geometry-capture!
+  [{:keys [capture-geometry geometry-board-id exports force-multiple skip-children is-wasm] :as params}]
+  (when (some? capture-geometry)
+    (when-not (= 1 capture-geometry)
+      (throw (ex-info "unsupported geometry capture version" {:capture-geometry capture-geometry})))
+    (when (or (not (uuid? geometry-board-id)) force-multiple skip-children is-wasm
+              (not= 1 (count exports))
+              (not (contains? #{:png :jpeg} (:type (first exports)))))
+      (throw (ex-info "geometry capture requires one non-WASM PNG/JPEG export without skip-children"
+                      {:capture-geometry capture-geometry}))))
+  params)
 
 (defn handler
   [{:keys [:request/auth-token] :as exchange} {:keys [exports force-multiple] :as params}]
+  (validate-geometry-capture! params)
   (let [exports (prepare-exports exports auth-token)]
     (if (and (not force-multiple)
              (= 1 (count exports))
@@ -62,17 +78,30 @@
       (handle-multiple-export exchange (assoc params :exports exports)))))
 
 (defn- handle-single-export
-  [{:keys [:request/auth-token] :as exchange} {:keys [export name skip-children is-wasm] :as params}]
+  [{:keys [:request/auth-token] :as exchange}
+   {:keys [export name skip-children is-wasm capture-geometry geometry-board-id] :as params}]
   (let [resource (rsc/create (:type export) (or name (:name export)))
-        export   (assoc export :skip-children skip-children :is-wasm (boolean is-wasm))]
+        capture  (volatile! nil)
+        export   (cond-> (assoc export
+                                :skip-children skip-children
+                                :is-wasm (boolean is-wasm))
+                   capture-geometry (assoc :capture-geometry capture-geometry
+                                           :geometry-board-id geometry-board-id))]
 
     (->> (rd/render export
-                    (fn [{:keys [path] :as object}]
+                    (fn [{:keys [path geometry-capture] :as object}]
+                      (when capture-geometry
+                        (vreset! capture geometry-capture))
                       (sh/move! path (:path resource))))
-         (p/fmap (constantly resource))
+         (p/fmap (fn [_]
+                   (if capture-geometry
+                     (do
+                       (when-not (string? @capture)
+                         (throw (ex-info "geometry capture evidence missing from renderer" {})))
+                       (assoc resource :geometry-capture @capture))
+                     resource)))
          (p/mcat (partial rsc/upload-resource auth-token))
-         (p/fmap (fn [resource]
-                   (dissoc resource :path)))
+         (p/fmap #(dissoc % :path))
          (p/fmap (fn [resource]
                    (assoc exchange :response/body resource)))
          (p/merr (fn [cause]

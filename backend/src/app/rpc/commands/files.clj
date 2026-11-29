@@ -10,6 +10,7 @@
    [app.common.data :as d]
    [app.common.data.macros :as dm]
    [app.common.exceptions :as ex]
+   [app.common.export-geometry :as eg]
    [app.common.features :as cfeat]
    [app.common.files.helpers :as cfh]
    [app.common.files.migrations :as fmg]
@@ -380,8 +381,22 @@
   [page]
   (update page :objects update-vals #(dissoc % :thumbnail)))
 
+(defn- get-geometry-capture!
+  [file page file-id page-id object-id board-id]
+  (or (eg/source-capture {:file-id file-id
+                          :page-id page-id
+                          :object-id object-id
+                          :board-id board-id
+                          :revn (:revn file)
+                          :vern (:vern file)
+                          :objects (:objects page)})
+      (ex/raise :type :validation
+                :code :geometry-capture-evidence-missing
+                :hint "geometry capture requires complete board, ancestry, and raw geometry evidence")))
+
 (defn get-page
-  [{:keys [::db/conn] :as cfg} {:keys [profile-id file-id page-id object-id share-id] :as params}]
+  [{:keys [::db/conn] :as cfg}
+   {:keys [profile-id file-id page-id object-id share-id capture-geometry geometry-board-id] :as params}]
 
   (when (and (uuid? object-id)
              (not (uuid? page-id)))
@@ -389,8 +404,22 @@
               :code :params-validation
               :hint "page-id is required when object-id is provided"))
 
-  (let [perms (bfc/get-file-permissions conn profile-id file-id share-id)
-        file  (bfc/get-file cfg file-id :read-only? true)
+  (when (and (some? capture-geometry) (not= 1 capture-geometry))
+    (ex/raise :type :validation
+              :code :geometry-capture-version-unsupported
+              :hint "only capture-geometry version 1 is supported"))
+
+  (when (and (= 1 capture-geometry)
+             (or (not (uuid? object-id)) (not (uuid? geometry-board-id))))
+    (ex/raise :type :validation
+              :code :geometry-capture-params-invalid
+              :hint "geometry capture requires one object-id and geometry-board-id"))
+
+  (let [capture? (= 1 capture-geometry)
+        perms (bfc/get-file-permissions conn profile-id file-id share-id)
+        ;; The capture is evidence about this exact data/revn pair.  A share lock
+        ;; prevents a mutable file pointer from being replaced while it is decoded.
+        file  (bfc/get-file cfg file-id :read-only? true :lock-for-share? capture?)
 
         proj  (db/get conn :project {:id (:project-id file)})
 
@@ -401,12 +430,14 @@
                   (cfeat/check-client-features! (:features params))
                   (cfeat/check-file-features! (:features file)))
 
+        page-id (or page-id (-> file :data :pages first))
         page  (binding [pmap/*load-fn* (partial feat.fdata/load-pointer cfg file-id)]
-                (let [page-id (or page-id (-> file :data :pages first))
-                      page    (dm/get-in file [:data :pages-index page-id])]
+                (let [page    (dm/get-in file [:data :pages-index page-id])]
                   (if (pmap/pointer-map? page)
                     (deref page)
-                    page)))]
+                    page)))
+        capture (when capture?
+                  (get-geometry-capture! file page file-id page-id object-id geometry-board-id))]
 
     (when-not perms
       (ex/raise :type :not-found
@@ -414,6 +445,9 @@
                 :hint "object not found"))
 
     (cond-> (prune-thumbnails page)
+      capture?
+      (assoc :geometry-capture capture)
+
       (some? object-id)
       (prune-objects object-id))))
 
@@ -423,6 +457,8 @@
    [:page-id {:optional true} ::sm/uuid]
    [:share-id {:optional true} ::sm/uuid]
    [:object-id {:optional true} [:or ::sm/uuid [::sm/set ::sm/uuid]]]
+   [:capture-geometry {:optional true} ::sm/int]
+   [:geometry-board-id {:optional true} ::sm/uuid]
    [:features {:optional true} ::cfeat/features]])
 
 (sv/defmethod ::get-page
