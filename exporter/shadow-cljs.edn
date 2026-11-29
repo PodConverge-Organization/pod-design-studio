@@ -2,7 +2,10 @@
  :source-paths ["src" "vendor" "../common"]
 
  :builds
- {:main
+ {:test {:target :esm :runtime :node :output-dir "target/tests"
+         :js-options {:js-provider :import}
+         :modules {:test {:init-fn exporter-tests.runner/main}}}
+  :main
   {:target :esm
    :runtime :node
    :output-dir "target/"
