@@ -1,5 +1,27 @@
 # AI AGENT GUIDE
 
+## Direct product-repository workflow
+
+Implement the approved task directly in this product repository. Do not use, clone, consult, or modify `PodConverge-Organization/podconverge-workspace`, and do not route implementation through the legacy workspace/Bridge workflow, its handoff files, generated tasks, or approval gates. Their availability is not a prerequisite.
+
+Follow the explicit user task and applicable instructions in this repository. Older instructions or links that require workspace/Bridge governance are superseded by this rule. Preserve repository-local technical guidance and verify actual code, contracts and evidence directly.
+
+This restriction concerns the agent implementation workflow, not Shopify App Bridge, existing runtime integration/refresh bridges, or a local IDE directory called a workspace. Do not remove or rename runtime components because of this rule.
+
+Verify repository identity, current branch, remote base and dirty state before editing. Preserve unrelated changes; an unrelated dirty file or IDE path mismatch alone is not a blocker. Use a safe isolated checkout when appropriate, without destructive Git operations.
+
+Do not expand into another product repository unless the task explicitly authorizes coordinated work. Use a separate independently reviewable PR per changed repository. The user owns merge and deployment; no protected-branch push, force-push, merge or deployment is implied.
+
+An engineering gap within an approved implementation scope should be investigated and implemented with focused tests when its contract is established; do not automatically turn it into another documentation-only handoff. Do not invent missing commercial, source, authorization or provider facts. If one prevents safe implementation, name that exact dependency and the smallest concrete resolution while completing independent in-scope work.
+
+## PodConverge fork identity
+
+- Repository: `PodConverge-Organization/pod-design-studio`
+- Task PR base: `sync/penpot-2.17.1`, unless the user explicitly specifies another base.
+- Default Codex role: `Senior Penpot Core / ClojureScript Developer`
+
+Keep the repository-local Penpot module memories and technical guidance below. Upstream repository names, target-branch auto-detection and project-board defaults must not redirect PodConverge work to another repository, branch or board.
+
 ## HARD RULES (always apply — no exceptions)
 
 - **Never `git push`, force-push, or modify `git origin`** (or any other remote).
