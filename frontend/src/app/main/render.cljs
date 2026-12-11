@@ -15,11 +15,13 @@
    ["react-dom/server" :as rds]
    [app.common.data :as d]
    [app.common.data.macros :as dm]
+   [app.common.export-geometry :as eg]
    [app.common.files.helpers :as cfh]
    [app.common.geom.point :as gpt]
    [app.common.geom.rect :as grc]
    [app.common.geom.shapes :as gsh]
    [app.common.geom.shapes.bounds :as gsb]
+   [app.common.json :as json]
    [app.common.logging :as l]
    [app.common.math :as mth]
    [app.common.types.color :as clr]
@@ -60,6 +62,10 @@
 
 (def ^:const viewbox-decimal-precision 3)
 (def ^:private default-color clr/canvas)
+
+(defn- encode-geometry-capture
+  [capture]
+  (json/encode capture :key-fn #(if (keyword? %) (name %) (str %))))
 
 (mf/defc background
   [{:keys [vbox color]}]
@@ -447,9 +453,25 @@
        (when show-grids?
          [:& empty-grids {:root-shape-id root-shape-id :objects objects}])])))
 
+(defn object-geometry-capture
+  "Called with the very object and bounds used by object-svg below."
+  [capture object bounds viewbox css-width css-height scale]
+  (when capture
+    (when-not (= (:id object) (get-in capture [:source :object-id]))
+      (throw (ex-info "geometry capture object mismatch" {})))
+    (let [original (get-in capture [:print-area :selrect])
+          adapted (:selrect object)]
+      (or (eg/attach-render capture
+                            {:bounds (select-keys bounds [:x :y :width :height])
+                             :viewbox viewbox
+                             :origin-shift {:x (- (:x adapted) (:x original))
+                                            :y (- (:y adapted) (:y original))}
+                             :css-width css-width :css-height css-height :scale scale})
+          (throw (ex-info "geometry capture render evidence missing" {}))))))
+
 (mf/defc object-svg
   {::mf/wrap [mf/memo]}
-  [{:keys [objects object-id embed skip-children]
+  [{:keys [objects object-id embed skip-children geometry-capture scale]
     :or {embed false}
     :as props}]
   (let [object  (get objects object-id)
@@ -462,6 +484,9 @@
 
         {:keys [width height] :as bounds} (gsb/get-object-bounds objects object {:ignore-margin? false})
         vbox (format-viewbox bounds)
+        css-width (ust/format-precision width viewbox-decimal-precision)
+        css-height (ust/format-precision height viewbox-decimal-precision)
+        render-capture (object-geometry-capture geometry-capture object bounds vbox css-width css-height scale)
         fonts (ff/shape->fonts object objects)
 
         shape-wrapper
@@ -472,8 +497,10 @@
      [:& (mf/provider embed/context) {:value embed}
       [:svg {:id (dm/str "screenshot-" object-id)
              :view-box vbox
-             :width (ust/format-precision width viewbox-decimal-precision)
-             :height (ust/format-precision height viewbox-decimal-precision)
+             :width css-width
+             :height css-height
+             :data-geometry-capture (when render-capture
+                                      (encode-geometry-capture render-capture))
              :version "1.1"
              :xmlns "http://www.w3.org/2000/svg"
              :xmlnsXlink "http://www.w3.org/1999/xlink"
@@ -759,3 +786,11 @@
      (do
        (l/warn :msg "imposter shape is nil")
        (rx/empty)))))
+
+(defn prepare-render-page
+  "Keep the scene stamp beside the exact page objects that are adapted."
+  [page object-id capture?]
+  (when (and capture? (nil? (:geometry-capture page)))
+    (throw (ex-info "geometry capture missing from rendered page" {})))
+  {:objects (adapt-objects-for-shape (:objects page) object-id)
+   :geometry-capture (:geometry-capture page)})
